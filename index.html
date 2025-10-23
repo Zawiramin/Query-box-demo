@@ -1,0 +1,251 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="UTF-8">
+  <title>SQL Query Box</title>
+  <style>
+    body { font-family: Arial, sans-serif; margin: 20px; }
+textarea {
+  width: 99%;
+  height: 120px;
+  font-family: monospace;
+  resize: none; /* prevent resizing */
+  background-color: #1e1e1e; /* dark background */
+  color: #d4d4d4;            /* light text */
+  border: 1px solid #444;
+  border-radius: 6px;
+  padding: 10px;
+  font-size: 14px;
+}
+textarea:focus {
+  outline: none;
+  border-color: #007acc;      /* blue highlight when focused */
+  box-shadow: 0 0 5px #007acc;
+}
+
+    button { margin: 10px 0; padding: 8px 14px; }
+    .error { color: red; font-weight: bold; }
+    .success { color: green; font-weight: bold; }
+
+    /* Columns styling */
+    .columns-box {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      margin-top: 10px;
+    }
+    .col-item {
+      border: 1px solid #ccc;
+      padding: 10px;
+      border-radius: 6px;
+      background: #f9f9f9;
+      font-family: monospace;
+      font-size: 14px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .col-item input {
+      flex: 1;
+      margin-left: 10px;
+      padding: 5px;
+    }
+  </style>
+</head>
+<body>
+
+<h2>Saved Reports</h2>
+<div id="savedReports"></div>
+<hr>
+  
+  <h2>Run SQL Query</h2>
+  <!-- Query box -->
+  <textarea id="query">SELECT * FROM fact_sales;</textarea><br>
+  <button onclick="runQuery()">Run Query</button>
+
+  <!-- Status + results -->
+  <div id="status"></div>
+  <div id="result"></div>
+
+  <!-- Report name + save button -->
+  <div style="margin-top: 15px; text-align: right;">
+    <input type="text" id="reportName" placeholder="Enter report name" style="padding:5px; width:200px;">
+    <button onclick="saveReport()">Save Report</button>
+  </div>
+
+  <!-- Scripts -->
+  <script>
+    function renderColumns(rows) {
+      if (!rows || rows.length === 0) return "<p>No columns found.</p>";
+
+      const cols = Object.keys(rows[0]);
+
+      let html = "<h3>Columns</h3><div class='columns-box'>";
+      html += cols.map(c => `
+        <div class="col-item">
+          <span style="width:150px; display:inline-block;">${c}</span>
+          <input type="text" class="col-label" data-col="${c}" placeholder="Custom label">
+        </div>
+      `).join("");
+      html += "</div>";
+
+      return html;
+    }
+
+    async function runQuery() {
+      console.log("Run Query button clicked"); // debug log
+
+      let query = document.getElementById("query").value;
+      let formData = new FormData();
+      formData.append("query", query);
+
+      let status = document.getElementById("status");
+      let result = document.getElementById("result");
+
+      status.innerHTML = "[RUNNING] Executing query...";
+      result.innerHTML = "";
+
+      try {
+        let res = await fetch("query.php", { method: "POST", body: formData });
+        let text = await res.text();
+        let data;
+
+        try {
+          data = JSON.parse(text);
+        } catch (e) {
+          throw new Error("Server returned non-JSON response:\n" + text);
+        }
+
+        if (data.error) {
+          status.innerHTML = "<span class='error'>[ERROR]</span>";
+          result.innerHTML = `<p class="error">${data.error}</p>`;
+        } else if (data.rows && data.rows.length > 0) {
+          status.innerHTML = "<span class='success'>[OK]</span>";
+          result.innerHTML = renderColumns(data.rows);
+        } else {
+          status.innerHTML = "<span class='success'>[OK]</span>";
+          result.innerHTML = "<p>No results returned.</p>";
+        }
+      } catch (err) {
+        status.innerHTML = "<span class='error'>[UNEXPECTED]</span>";
+        result.innerHTML = `<pre class="error">${err.message}</pre>`;
+      }
+    }
+
+async function saveReport() {
+  let reportName = document.getElementById("reportName").value;
+  let queryText = document.getElementById("query").value;
+
+  if (!reportName || !queryText) {
+    alert("⚠️ Please enter both a report name and a query before saving.");
+    return;
+  }
+
+  // collect column label mappings
+  let colInputs = document.querySelectorAll(".col-label");
+  let labels = {};
+  colInputs.forEach(input => {
+    if (input.value.trim()) {
+      labels[input.dataset.col] = input.value.trim();
+    }
+  });
+
+  let formData = new FormData();
+  formData.append("reportName", reportName);
+  formData.append("queryText", queryText);
+  formData.append("labels", JSON.stringify(labels));
+
+  try {
+    let res = await fetch("save.php", { method: "POST", body: formData });
+    let data = await res.json();
+
+    if (data.success) {
+      alert("✅ " + data.message);
+      document.getElementById("reportName").value = "";
+      loadSavedReports(); // ✅ refresh saved reports list at the top
+    } else {
+      alert("❌ Error: " + (data.error || "Could not save report"));
+    }
+  } catch (err) {
+    alert("⚠️ Unexpected error: " + err.message);
+  }
+}
+
+async function loadSavedReports() {
+  let container = document.getElementById("savedReports");
+  container.innerHTML = "Loading reports...";
+
+  try {
+    let res = await fetch("list_reports.php");
+    let data = await res.json();
+
+    if (data.error) {
+      container.innerHTML = `<p class="error">❌ ${data.error}</p>`;
+      return;
+    }
+
+    if (data.length === 0) {
+      container.innerHTML = "<p>No saved reports yet.</p>";
+      return;
+    }
+
+let html = `
+  <table border="1" cellspacing="0" cellpadding="6" style="border-collapse:collapse; width:100%; margin-bottom:20px;">
+    <thead style="background:#f4f4f4;">
+      <tr>
+        <th>report_id</th>
+        <th>report_name</th>
+        <th>created_at</th>
+        <th>Action</th> <!-- 🚀 New column -->
+      </tr>
+    </thead>
+    <tbody>
+`;
+
+data.forEach(r => {
+  html += `
+    <tr>
+      <td>${r.report_id}</td>
+      <td>${r.report_name}</td>
+      <td>${r.created_at}</td>
+      <td><button onclick="deleteReport(${r.report_id})">Remove</button></td>
+    </tr>
+  `;
+});
+
+    html += "</tbody></table>";
+    container.innerHTML = html;
+
+  } catch (err) {
+    container.innerHTML = `<p class="error">⚠️ Failed to load reports: ${err.message}</p>`;
+  }
+}
+
+async function deleteReport(reportId) {
+  if (!confirm("Are you sure you want to delete this report?")) return;
+
+  let formData = new FormData();
+  formData.append("report_id", reportId);
+
+  try {
+    let res = await fetch("delete_report.php", { method: "POST", body: formData });
+    let data = await res.json();
+
+    if (data.success) {
+      alert("🗑️ " + data.message);
+      loadSavedReports(); // refresh list after deletion
+    } else {
+      alert("❌ Error: " + (data.error || "Could not delete report"));
+    }
+  } catch (err) {
+    alert("⚠️ Unexpected error: " + err.message);
+  }
+}
+
+
+// Load saved reports on page load
+window.onload = loadSavedReports;
+
+  </script>
+</body>
+</html>
